@@ -114,7 +114,9 @@ AI 会话日志 ──┘      (每日增量)          ├─ embedding: 本地 
 | OpenViking 服务不通 | 重启服务的命令 |
 | Ollama 不通 | 重启 Ollama |
 | 云文档导出器检查失败（多半是登录过期） | 重新登录 |
-| 有导入任务失败 | 查看失败原因的命令 |
+| 有导入任务失败（只算近 24 小时、没被后续成功重试覆盖的） | 查看失败原因的命令 |
+| 有任务卡在 running / pending 超过 30 分钟 | 查看是哪个任务 |
+| OpenViking 有新版本 | 已自动预检（临时环境装新版 + 起服务验证），升级仍手动确认 |
 | 偏好记忆又出现了 | 检查记忆类型白名单 |
 | 数据超过 5GB | 清理临时目录 |
 
@@ -127,6 +129,21 @@ AI 会话日志 ──┘      (每日增量)          ├─ embedding: 本地 
 
 我自己用的是工作 IM 自带的任务功能：给自己建一个任务，截止时间设在 5 分钟后并加到点提醒——自己建给自己的任务创建时不推送，到点才提醒。
 
+### 经验记忆（0.5.7+，可选）
+
+OpenViking 0.5.7 起可以从历史会话提炼三类执行记忆：`cases`（任务签名 + 评分标准）、`trajectories`（完整执行链）、`experiences`（可复用的条件-动作经验）。开启需要两处配置同时生效：
+
+```json
+"server": {
+  "user_config_defaults": { "memory_policy": { "memory_types": ["profile", "events", "entities", "experiences"] } },
+  "agent_evolution": { "enabled": true }
+}
+```
+
+只加 `experiences` 不够：`agent_evolution.enabled` 默认 `false`，不开则整条经验链路不跑；而只写 `cases` / `trajectories` 也不会生效——不含 `experiences` 时它们会被忽略。两处都开，`experiences` 会自动带出 `cases` 和 `trajectories`。
+
+实际表现：带工具调用、失败重试的任务才产出 case 和 trajectory，纯问答只产 events；同一个 case 出现第二条轨迹后才会提炼 experience。开启后每次会话提交会多一轮 VLM 分析，用便宜模型时成本可接受。
+
 ## 设计取舍
 
 | 选择 | 原因 |
@@ -134,7 +151,7 @@ AI 会话日志 ──┘      (每日增量)          ├─ embedding: 本地 
 | 本地文件是原件，OpenViking 只做检索层 | 现有的 git、备份、手写规则不受影响；OpenViking 坏了也不丢数据 |
 | 只导入 `.md` | 项目目录里的 csv/pkl/sql 是原始数据，送去摘要没意义还烧钱 |
 | 插件关闭 auto-capture | 每轮自动写入会产生大量重复、互相矛盾的记忆；会话沉淀改由每日同步批量做 |
-| 记忆类型只保留 profile / events / entities | 偏好类记忆最容易和你手写的规则打架，以手写规则为准 |
+| 记忆类型默认只保留 profile / events / entities | 偏好类记忆最容易和你手写的规则打架，以手写规则为准；执行类记忆（0.5.7 起）按需开，见上文 |
 | 摘要模型不用你日常对话的那个额度 | 批量导入会并发调用，会把额度打满，连带日常使用被限流 |
 
 ## 踩过的坑

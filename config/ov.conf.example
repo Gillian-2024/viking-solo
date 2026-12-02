@@ -10,7 +10,7 @@
   "storage": {
     "workspace": "${HOME}/.openviking/data",
     "vectordb": { "name": "context", "backend": "local" },
-    "agfs": { "backend": "local" }
+    "agfs": { "backend": "local", "pathlock": { "lock_expire_secs": 120.0 } }
   },
   "embedding": {
     "dense": {
@@ -25,8 +25,11 @@
     "provider": "openai",
     "api_base": "https://your-openai-compatible-gateway/v1",
     "api_key": "${LLM_API_KEY}",
-    "model": "your-model-name"
+    "model": "your-model-name",
+    "max_concurrent": 6,
+    "reasoning_effort": "none"
   },
+  "output_language_override": "zh-CN",
   "ingest": {
     "enabled": true,
     "server_url": "http://127.0.0.1:1933",

@@ -81,3 +81,52 @@ dev 模式下 ROOT 调 `ov task cancel` 会报 `PERMISSION_DENIED`。重启服�
 **做法**：在 `ovcli.conf` 的 `plugin.claude_code` 里加 `"recallCompress": "off"`，钩子耗时降到 0.3 秒以内。召回仍受 token 预算限制，关掉压缩影响很小。别去调大 `hooks.json` 的 `timeout`：那只会让每次提问多等，且该文件在插件缓存目录里，升级就被覆盖。
 
 排查方法：设 `OPENVIKING_DEBUG=1`，手动把一段 JSON 喂给 `auto-recall.mjs`，看 `~/.openviking/logs/cc-hooks.log` 停在哪个 stage；出现 `host_compressor_failed` 且 `timedOut: true` 就是这个问题。
+
+## 12. 任务返回的 `token_usage` 是会话累计值
+
+每次 commit 把本次用量 `+=` 进会话 `.meta.json`，任务结果里的 `token_usage` 不是本次用量。
+
+**做法**：看单次用量用前后两次任务相减。否则会把多 archive 会话的历史累计误判成这一次超限（我曾据此误判 `reasoning_effort` 没生效）。
+
+## 13. 任务 completed 不代表目录摘要生成了
+
+目录摘要是异步生成的，导入任务 completed 时仍可能存在占位摘要。判据：`.overview.md` 的内容是 `[Directory overview is not generated]`。
+
+**做法**：`ov reindex <uri> --mode semantic_and_vectors --force` 逐资源串行补。不加 `--force` 会因 fingerprint 未变直接跳过（`rebuilt=0`），看起来像成功了其实没重建。
+
+## 14. 只重导个别会话
+
+`ingest backfill` 没有按会话过滤的参数，而 `--reset` 会删除并重建它扫到的每一个会话。
+
+**做法**：建一个临时 staging 目录只放目标的 `.jsonl`，复制一份 `ov.conf` 只改 `ingest` 的 `paths`，用 `OPENVIKING_CONFIG_FILE` 指向它；先 `--dry-run` 确认命中的会话数，再 `--reset`。
+
+## 15. 推理模型默认开思考，会吃光输出预算
+
+部分推理模型默认开启思考，思考 token 计入输出上限。实测思考占输出 84%，撞上 32768 截断，表现为记忆提取失败 `finish_reason='length'`。
+
+**做法**：`vlm.reasoning_effort: "none"` 实测归零（设 `low` 只减约三分之一）。不同网关对该参数支持不一，改完用一个短会话确认提取正常。
+
+## 16. 锁租约错误（0.5.6 及以前）
+
+`invalid lock request: owned lease capability does not match ref`：单用户、两个导入前后脚提交也会触发（上游 #8406，修复 PR #8422）。
+
+**缓解**：导入加 `--wait` 串行 + `storage.agfs.pathlock.lock_expire_secs: 120`。0.5.7 起 SQLite 写入改为串行化，升级后连续导入多个包未再复现。
+
+## 17. 网关风控拦截的失败不要重试
+
+部分网关对内容敏感的会话直接返回 441 `risk_control`，按内容拦截，重试永远无效。
+
+**做法**：失败统计跳过这类（`scripts/count_failed.py` 已过滤），否则每天都会提醒一个修不好的任务。
+
+## 18. 经验记忆（0.5.7+）两个开关缺一不可
+
+`memory_types` 里包含 `experiences` 时会自动激活 `cases` 和 `trajectories`；但 `server.agent_evolution.enabled` 默认是 `false`，不打开则经验分支完全不跑，只按普通方式提取。
+
+```json
+"server": {
+  "user_config_defaults": { "memory_policy": { "memory_types": ["profile", "events", "entities", "experiences"] } },
+  "agent_evolution": { "enabled": true }
+}
+```
+
+生效判据：commit 任务返回 `effective_memory_types` 含 `cases` / `experiences` / `trajectories`，且 `agent_evolution_enabled: true`。实测：带工具调用和失败重试的任务才产出 cases + trajectories（含 Task Signature / Rubric / 执行链），纯问答只产 events；EXP 需要同一个 case 的第二条轨迹做新旧对比才会提炼，单次任务只有 trajectory。
