@@ -14,6 +14,7 @@ when it clears. State lives in ~/.openviking/state/notified.json.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -68,17 +69,26 @@ def desktop(title, body):
         log(f"桌面通知失败「{title}」：{ex}")
 
 
+def key(issue):
+    # Dedup on the issue kind, not its counts: "有 1 个…失败" and "有 12 个…失败" are the same issue,
+    # so a changed number neither re-alerts nor fires a false "已恢复".
+    return re.sub(r"\d+", "N", issue.split("：")[0])
+
+
 def main():
-    current = set(sys.argv[1:])
-    sent = set(json.loads(STATE.read_text())) if STATE.exists() else set()
-    for issue in sorted(current - sent):
-        send(issue.split("：")[0], issue)
-        log(f"sent: {issue}")
-    for issue in sorted(sent - current):
-        send("已恢复：" + issue.split("：")[0], "之前的问题已不再出现：" + issue)
-        log(f"recovered: {issue}")
+    current = {key(i): i for i in sys.argv[1:]}
+    sent = {key(i): i for i in json.loads(STATE.read_text())} if STATE.exists() else {}
+    for k in sorted(current.keys() - sent.keys()):
+        send(current[k].split("：")[0], current[k])
+        log(f"sent: {current[k]}")
+    for k in sorted(sent.keys() - current.keys()):
+        send("已恢复：" + sent[k].split("：")[0], "之前的问题已不再出现：" + sent[k])
+        log(f"recovered: {sent[k]}")
+    for k in sorted(current.keys() & sent.keys()):
+        if current[k] != sent[k]:
+            log(f"unchanged issue, count moved (not notified): {sent[k]} -> {current[k]}")
     STATE.parent.mkdir(parents=True, exist_ok=True)
-    STATE.write_text(json.dumps(sorted(current), ensure_ascii=False, indent=1))
+    STATE.write_text(json.dumps(sorted(current.values()), ensure_ascii=False, indent=1))
 
 
 if __name__ == "__main__":
